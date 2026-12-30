@@ -58,7 +58,20 @@ jobs:
             --overwrite-existing
 
       - name: Apply Kubernetes base manifests
-        run: kubectl apply -k k8s/base/
+        env:
+          PUBLIC_BASE_URL: ${{ secrets.SMOKE_BASE_URL }}
+        run: |
+          # The manifests hold placeholders; take the real host from the secret.
+          PUBLIC_BASE_URL="${PUBLIC_BASE_URL%/}"
+          HOST="${PUBLIC_BASE_URL#*://}"; HOST="${HOST%%[:/]*}"
+          if [[ -z "$HOST" ]]; then
+            echo "::error::Secret SMOKE_BASE_URL is not set. Aborting deploy."
+            exit 1
+          fi
+          kubectl kustomize k8s/base/ \
+            | sed -e "s|erp\.example\.com|${HOST}|g" \
+                  -e "s|REPLACE_WITH_FRONTEND_URL|${PUBLIC_BASE_URL}|g" \
+            | kubectl apply -f -
 
       - name: Set image tags in Kubernetes
         run: |

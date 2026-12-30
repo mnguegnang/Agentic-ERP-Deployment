@@ -13,11 +13,11 @@ data:
   APP_ENV: "production"
   LOG_LEVEL: "INFO"
   UVICORN_WORKERS: "2"
-  CORS_ORIGINS: "http://erp.131-189-252-158.nip.io"
+  CORS_ORIGINS: "REPLACE_WITH_FRONTEND_URL"
 
   # ─── LLM ─────────────────────────────────────────────────────────────────
   # MODEL_BACKEND: "openai_api" | "local_slm"
-  # Swap to local_slm after DPO fine-tuning completes (Section 6.3).
+  # We will swap to local_slm after DPO fine-tuning completes (Section 6.3).
   MODEL_BACKEND: "openai_api"
   LLM_MODEL: "gpt-4o"
   LLM_BASE_URL: "https://models.inference.ai.azure.com"

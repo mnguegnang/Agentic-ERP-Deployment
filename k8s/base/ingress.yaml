@@ -20,7 +20,8 @@ metadata:
 spec:
   ingressClassName: nginx
   rules:
-    - host: "erp.131-189-252-158.nip.io"
+    # Placeholder: deploy.yml replaces it with the host of the SMOKE_BASE_URL secret.
+    - host: "erp.example.com"
       http:
         paths:
           - path: /api

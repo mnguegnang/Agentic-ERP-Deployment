@@ -1,6 +1,8 @@
 # k8s/base/neo4j.yaml
 # Neo4j Community 5.26 — supply-chain knowledge graph
-# Password set via NEO4J_AUTH; matches app-secrets NEO4J_PASSWORD=erp_neo4j_prod
+# The password comes from key NEO4J_PASSWORD of the app-secrets Secret, which the
+# API and the seed Job also read. Create the Secret first (see README.md).
+# NEO4J_AUTH only takes effect on an empty data volume; see README.md to rotate.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -36,8 +38,15 @@ spec:
         - name: neo4j
           image: neo4j:5.26
           env:
+            # Not prefixed NEO4J_: the image turns NEO4J_* variables into neo4j.conf
+            # settings. Must stay above NEO4J_AUTH, which references it.
+            - name: GRAPH_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: NEO4J_PASSWORD
             - name: NEO4J_AUTH
-              value: "neo4j/erp_neo4j_prod"
+              value: "neo4j/$(GRAPH_DB_PASSWORD)"
             - name: NEO4J_server_memory_heap_initial__size
               value: "256m"
             - name: NEO4J_server_memory_heap_max__size

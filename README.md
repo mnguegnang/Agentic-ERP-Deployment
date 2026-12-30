@@ -1,10 +1,12 @@
 # Agentic-ERP-Deploy
 
-> **Project 2 of 2** — Infrastructure, Kubernetes Manifests, and Deployment Workflows  
-> Companion application repo: [`Agentic-ERP-SupplyChain-Copilot`](https://github.com/Gabin-Maxime/Agentic-ERP-SupplyChain-Copilot) (Project 1)  
-> Live at: `http://erp.131-189-252-158.nip.io`
+Infrastructure as code, Kubernetes manifests, deployment workflows and monitoring for the Agentic ERP Supply Chain Copilot, on Azure Kubernetes Service (AKS).
 
-This repository owns all infrastructure-as-code, Kubernetes manifests, deployment workflows, and production monitoring for the Agentic ERP Supply Chain Copilot. It **never builds application code** — it consumes container images built and pushed to Azure Container Registry (ACR) by Project 1's CI pipeline.
+This is project 2 of 2. It **never builds application code**: it deploys container images that the [companion application repository](https://github.com/mnguegnang/Agentic-ERP-end-to-end-development) (Project 1) builds and pushes to Azure Container Registry (ACR). Keeping the two apart lets you change, review and roll back infrastructure without touching the application.
+
+> **Status:** portfolio project. This repository does not point to a live instance. All hostnames, names and credentials below are placeholders.
+
+**Contents:** [Prerequisites](#prerequisites) · [Quick start](#quick-start) · [Secrets](#secrets) · [CI/CD](#cicd-architecture) · [Azure resources](#azure-resources) · [Manifests](#kubernetes-manifests-k8sbase) · [Rollback](#rollback) · [Monitoring](#monitoring) · [Known limitations](#known-limitations) · [Help and contributing](#help-and-contributing)
 
 ---
 
@@ -33,13 +35,13 @@ Do not start Project 2 until Project 1's M8 gate has passed:
 
 ---
 
-## Quick Start
+## Quick start
 
 ### 1. Clone and configure
 
 ```bash
-git clone https://github.com/Gabin-Maxime/Agentic-ERP-Deploy.git
-cd Agentic-ERP-Deploy
+git clone https://github.com/mnguegnang/Agentic-ERP-Deployment.git
+cd Agentic-ERP-Deployment
 cp .env.example .env
 # Edit .env: AZURE credentials, ACR_NAME, RG_NAME, AKS_NAME
 ```
@@ -60,6 +62,8 @@ az group create --name "$RG_NAME" --location eastus
 # Shows a what-if diff and prompts for confirmation before applying.
 # Automatically fetches AKS credentials on success.
 ```
+
+> **Note:** the script does not currently run end to end. See [Known limitations](#known-limitations).
 
 Estimated provisioning time: ~8 minutes.  
 Estimated monthly cost: ~$116 (within $170 budget).
@@ -82,26 +86,21 @@ kubectl get svc -n ingress-nginx ingress-nginx-controller \
 
 ### 5. Create the `app-secrets` Kubernetes Secret
 
-Before applying manifests, create the secret that all pods depend on:
-
-```bash
-kubectl create secret generic app-secrets \
-  --from-literal=DATABASE_URL="postgresql+asyncpg://erp:<pass>@<pg-host>:5432/erp" \
-  --from-literal=NEO4J_URI="bolt://neo4j:7687" \
-  --from-literal=NEO4J_USER="neo4j" \
-  --from-literal=NEO4J_PASSWORD="erp_neo4j_prod" \
-  --from-literal=REDIS_URL="redis://redis:6379/0" \
-  --from-literal=GITHUB_TOKEN="<pat>" \
-  --from-literal=JWT_SECRET_KEY="<secret>"
-```
+The API, Neo4j and the seed Job do not start without it. Follow [Secrets](#secrets).
 
 ### 6. Apply Kubernetes manifests
 
+The manifests contain placeholders for the public host. Fill them in while applying, as `deploy.yml` does:
+
 ```bash
-kubectl apply -k k8s/base/
+HOST=erp.example.com   # your domain, or erp.<INGRESS_IP>.nip.io for a demo
+kubectl kustomize k8s/base/ \
+  | sed -e "s|erp\.example\.com|${HOST}|g" \
+        -e "s|REPLACE_WITH_FRONTEND_URL|http://${HOST}|g" \
+  | kubectl apply -f -
 ```
 
-> **Note:** `kubectl apply -k` resets image references to `ACR_PLACEHOLDER`. Always follow with `kubectl set image` (Step 7).
+> **Note:** this resets the image references to placeholders. Always follow with step 7.
 
 ### 7. Deploy the application
 
@@ -109,7 +108,10 @@ Deployment is normally triggered automatically by Project 1's CI (`trigger-deplo
 
 ```bash
 # Via GitHub Actions workflow_dispatch (preferred):
-gh workflow run deploy.yml -f image_tag=<COMMIT_SHA>
+gh workflow run deploy.yml \
+  -f api_tag=<ACR_NAME>.azurecr.io/agentic-erp-api:<TAG> \
+  -f frontend_tag=<ACR_NAME>.azurecr.io/agentic-erp-frontend:<TAG> \
+  -f short_sha=<TAG>
 
 # Emergency direct kubectl:
 kubectl set image deployment/api \
@@ -123,10 +125,68 @@ kubectl rollout status deployment/frontend --timeout=120s
 ### 8. Run smoke tests
 
 ```bash
-SMOKE_BASE_URL=http://erp.131-189-252-158.nip.io ./scripts/smoke-test.sh
+SMOKE_BASE_URL=http://erp.example.com ./scripts/smoke-test.sh
 ```
 
 All 6 tests must pass before marking a deployment production-ready.
+
+---
+
+## Secrets
+
+Never commit a real value. Credentials live in a Kubernetes Secret, in GitHub Actions secrets, or in files that `.gitignore` excludes (`.env`, `app-secrets.env`).
+
+### Create `app-secrets`
+
+Put the values in a local file, so that they do not end up in your shell history, then load it:
+
+```bash
+umask 077   # file readable by you only
+cat > app-secrets.env <<EOF
+DATABASE_URL=postgresql+asyncpg://<db-user>:<db-password>@<pg-host>:5432/<db-name>
+NEO4J_URI=bolt://neo4j:7687
+NEO4J_PASSWORD=$(openssl rand -hex 24)
+REDIS_URL=rediss://:<redis-key>@<redis-host>:6380/0
+GITHUB_TOKEN=<llm-provider-key>
+JWT_SECRET_KEY=$(openssl rand -hex 32)
+EOF
+
+# Replace every <placeholder> in an editor. Do not quote values: quotes are kept.
+kubectl create secret generic app-secrets --from-env-file=app-secrets.env
+rm app-secrets.env   # after saving the values in a password manager
+```
+
+Create the Secret in the namespace you deploy to (`default` for `deploy.yml`). The API may accept further keys, such as `ANTHROPIC_API_KEY`; the companion repository defines them.
+
+`NEO4J_PASSWORD` is the single source for three consumers:
+
+| Consumer | How it reads the password |
+|----------|---------------------------|
+| API | All keys of `app-secrets`, as environment variables |
+| Neo4j (`neo4j.yaml`) | Builds `NEO4J_AUTH` in the form `neo4j/<password>` |
+| Seed Job (`neo4j-seed-job.yaml`) | `cypher-shell` reads `NEO4J_PASSWORD` |
+
+Use at least 8 characters and no `/`. The username is always `neo4j`.
+
+A Kubernetes Secret is only base64-encoded, and by default it is stored unencrypted in etcd. Restrict access with RBAC and see the [Kubernetes guidance](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
+
+### Rotate the Neo4j password
+
+`NEO4J_AUTH` only sets the password of an empty data volume. On an existing database:
+
+1. Open `kubectl exec -it deployment/neo4j -- cypher-shell -u neo4j -d system` and run `ALTER CURRENT USER SET PASSWORD FROM '<old>' TO '<new>';`
+2. Update `NEO4J_PASSWORD` in `app-secrets`.
+3. Run `kubectl rollout restart deployment/neo4j deployment/api`. Pods read the Secret only at startup.
+
+The seed Job cannot be changed in place. If one from an earlier version exists, run `kubectl delete job neo4j-seed` before applying the manifests.
+
+### GitHub Actions secrets
+
+| Secret | Content |
+|--------|---------|
+| `AZURE_CREDENTIALS` | Service principal JSON, see [`.env.example`](.env.example) |
+| `RG_NAME`, `ACR_NAME`, `AKS_NAME` | Azure resource names |
+| `SMOKE_BASE_URL` | Public base URL, e.g. `http://erp.example.com`. Also sets the ingress host |
 
 ---
 
@@ -146,7 +206,7 @@ build-and-push-images
                                     deploy.yml
                                            ├── environment: production
                                            │   (manual approval gate)
-                                           ├── kubectl apply -k k8s/base/
+                                           ├── kubectl apply (k8s/base, host filled in)
                                            ├── kubectl set image (api + frontend)
                                            └── smoke-test job (6 checks)
 ```
@@ -180,7 +240,7 @@ Image tags carry the short Git SHA from Project 1 (e.g., `ff046e2`). The deploy 
 | `frontend-service.yaml` | ClusterIP service, port 80 → container 80 |
 | `configmap.yaml` | Non-secret runtime config (CORS origins, LLM model, thresholds) |
 | `ingress.yaml` | NGINX Ingress: `/api/*` + `/ws/*` + `/docs` + `/health` → api; `/*` → frontend |
-| `neo4j.yaml` | Neo4j 5.26 in-cluster: PVC (5 Gi), Deployment (768 Mi request / 1 Gi limit), ClusterIP |
+| `neo4j.yaml` | Neo4j 5.26 in-cluster: PVC (5 Gi), Deployment (768 Mi request / 1 Gi limit), ClusterIP; password from `app-secrets` |
 | `neo4j-seed-job.yaml` | One-shot Job: seeds 14 suppliers, 9 components, 4 products, 3 DCs via cypher-shell |
 | `kustomization.yaml` | Kustomize resource list for `kubectl apply -k` |
 
@@ -262,7 +322,7 @@ Agentic-ERP-Deploy/
 
 | ID | Area | Actual vs. Blueprint |
 |----|------|---------------------|
-| DEV-01 | Domain | `erp.131-189-252-158.nip.io` (nip.io wildcard DNS), HTTP only — no custom domain or TLS |
+| DEV-01 | Domain | `erp.<INGRESS_IP>.nip.io` (nip.io wildcard DNS), HTTP only — no custom domain or TLS |
 | DEV-02 | Pod identity | No Workload Identity; credentials supplied via `app-secrets` env vars |
 | DEV-03 | API replicas | 1 replica (OOMKill on 2× Standard_B2s with torch loaded) |
 | DEV-04 | Knowledge graph | Neo4j 5.26 in-cluster instead of Cosmos DB Gremlin (region capacity failure) |
@@ -274,8 +334,17 @@ Full details with rationale and remediation debt in [`Project_Notes.md`](Project
 
 ---
 
-## Related
+## Known limitations
 
-- [Project 1: Agentic-ERP-SupplyChain-Copilot](https://github.com/Gabin-Maxime/Agentic-ERP-SupplyChain-Copilot) — application code, CI, Docker Compose
-- [Developer Log](Developer_Log.md) — chronological error/fix tracker
-- [Project Notes](Project_Notes.md) — architectural decisions and deviations
+- `provision.sh` and `infra.yml` expect `infra/parameters/<staging|production>.bicepparam`, but the files are named `dev.bicepparam` and `prod.bicepparam`.
+- The `staging` and `production` overlays do not build: they patch a TLS block that the base Ingress no longer has. Only `k8s/base` is deployable.
+- Traffic is plain HTTP. Add cert-manager and TLS before any real use.
+
+---
+
+## Help and contributing
+
+- **Questions and bugs:** open an [issue](https://github.com/mnguegnang/Agentic-ERP-Deployment/issues). Never include credentials.
+- **Contributions:** open a pull request. Check first that `kubectl kustomize k8s/base` builds and that no real value is staged, for example with [gitleaks](https://github.com/gitleaks/gitleaks).
+- **Maintainer:** [@mnguegnang](https://github.com/mnguegnang)
+- **More documentation:** [Developer log](Developer_Log.md) · [Project notes](Project_Notes.md) · [Companion application](https://github.com/mnguegnang/Agentic-ERP-end-to-end-development)

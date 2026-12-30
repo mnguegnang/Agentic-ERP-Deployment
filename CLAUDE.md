@@ -117,7 +117,7 @@ The Ingress routes `/api/*` and `/ws/*` to the `api` service and `/*` to `fronte
 
 3. **Redis access key** — not output by Bicep; retrieve with `az redis list-keys` and store in the K8s Secret `app-secrets`.
 
-4. **Ingress FQDN** — the `erp.131-189-252-158.nip.io` hostname in `k8s/base/ingress.yaml` is a placeholder; set the real domain in the Kustomize overlay.
+4. **Ingress FQDN** — the `erp.example.com` hostname in `k8s/base/ingress.yaml` is a placeholder; set the real domain in the Kustomize overlay.
 
 5. **`app-secrets` K8s Secret** — must be created manually with database credentials, Redis key, and App Insights connection string before deploying pods.
 

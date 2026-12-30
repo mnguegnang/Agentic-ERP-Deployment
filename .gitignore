@@ -3,12 +3,16 @@
 
 # ─── Secrets and credentials ─────────────────────────────────────────────────
 .env
+app-secrets.env
+.pg-info
+federated-cred.json
 *.pem
 *.key
 *.p12
 kubeconfig
 *-kubeconfig
-last-deploy-*.json         # Bicep output (may contain endpoint URLs)
+# Bicep output (may contain endpoint URLs)
+last-deploy-*.json
 
 # ─── Azure Developer CLI ──────────────────────────────────────────────────────
 .azure/
@@ -29,3 +33,6 @@ Thumbs.db
 *.tmp
 *.log
 /tmp/
+
+# ─── Lecture artifacts ────────────────────────────────────────────────────────
+Lecture/

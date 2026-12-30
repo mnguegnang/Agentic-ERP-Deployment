@@ -144,15 +144,24 @@ spec:
       containers:
         - name: seed
           image: neo4j:5.26
+          # cypher-shell reads its credentials from these two variables.
+          env:
+            - name: NEO4J_USERNAME
+              value: "neo4j"
+            - name: NEO4J_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: NEO4J_PASSWORD
           command: ["/bin/sh", "-c"]
           args:
             - |
               echo "Waiting for Neo4j to be ready..."
-              until cypher-shell -a neo4j://neo4j:7687 -u neo4j -p erp_neo4j_prod "RETURN 1" 2>/dev/null; do
+              until cypher-shell -a neo4j://neo4j:7687 "RETURN 1" 2>/dev/null; do
                 sleep 5
               done
               echo "Neo4j is ready. Running seed..."
-              cypher-shell -a neo4j://neo4j:7687 -u neo4j -p erp_neo4j_prod --file /seed/seed.cypher
+              cypher-shell -a neo4j://neo4j:7687 --file /seed/seed.cypher
               echo "Seed complete."
           volumeMounts:
             - name: seed-data

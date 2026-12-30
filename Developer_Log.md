@@ -52,7 +52,7 @@ Chronological tracker for all errors, root causes, and fixes during Project 2 de
 ## [2026-05-08 02:30] — Deploy failed: ingress hostname still REPLACE_WITH_FQDN
 
 - **Error:** Ingress applied to cluster with hostname `REPLACE_WITH_FQDN` — nginx could not route any traffic.
-- **Root cause:** The local edit replacing the placeholder with `erp.131-189-252-158.nip.io` had never been committed. The TLS section also referenced cert-manager which is not installed.
+- **Root cause:** The local edit replacing the placeholder with `erp.<INGRESS_IP>.nip.io` had never been committed. The TLS section also referenced cert-manager which is not installed.
 - **Fix:** Committed the ingress update with the actual nip.io hostname, removed the TLS section entirely, and set `ssl-redirect: "false"`. Also removed `rewrite-target: /` (see entry below).
 - **Files modified:** `k8s/base/ingress.yaml`.
 
@@ -150,7 +150,16 @@ Chronological tracker for all errors, root causes, and fixes during Project 2 de
 
 ## [2026-05-08 08:00] — WebSocket chat shows "Reconnecting" in production
 
-- **Error:** Chat UI at `http://erp.131-189-252-158.nip.io` shows "Reconnecting…" indefinitely. WebSocket connection never established.
-- **Root cause:** `frontend/src/App.tsx` resolves the WebSocket URL at runtime via: `import.meta.env.VITE_WS_BASE_URL ?? \`ws://${window.location.hostname}:8000\``. The Docker image was built without `VITE_WS_BASE_URL` set, so it fell back to `ws://erp.131-189-252-158.nip.io:8000`. Port 8000 is not externally exposed — only port 80 is accessible via the nginx ingress.
-- **Fix:** Added `ARG VITE_WS_BASE_URL=ws://erp.131-189-252-158.nip.io` and `ENV VITE_WS_BASE_URL=${VITE_WS_BASE_URL}` to `frontend/Dockerfile` before `RUN npm run build`. Added `--build-arg VITE_WS_BASE_URL=ws://erp.131-189-252-158.nip.io` to the docker build command in `ci.yml`. The ingress already routes `/ws/*` to the API service, so the correct URL is `ws://erp.131-189-252-158.nip.io/ws/chat`.
+- **Error:** Chat UI at `http://erp.<INGRESS_IP>.nip.io` shows "Reconnecting…" indefinitely. WebSocket connection never established.
+- **Root cause:** `frontend/src/App.tsx` resolves the WebSocket URL at runtime via: `import.meta.env.VITE_WS_BASE_URL ?? \`ws://${window.location.hostname}:8000\``. The Docker image was built without `VITE_WS_BASE_URL` set, so it fell back to `ws://erp.<INGRESS_IP>.nip.io:8000`. Port 8000 is not externally exposed — only port 80 is accessible via the nginx ingress.
+- **Fix:** Added `ARG VITE_WS_BASE_URL=ws://erp.<INGRESS_IP>.nip.io` and `ENV VITE_WS_BASE_URL=${VITE_WS_BASE_URL}` to `frontend/Dockerfile` before `RUN npm run build`. Added `--build-arg VITE_WS_BASE_URL=ws://erp.<INGRESS_IP>.nip.io` to the docker build command in `ci.yml`. The ingress already routes `/ws/*` to the API service, so the correct URL is `ws://erp.<INGRESS_IP>.nip.io/ws/chat`.
 - **Files modified:** `frontend/Dockerfile` (Project 1), `.github/workflows/ci.yml` (Project 1).
+
+---
+
+## [2026-12-30 00:00] — Security: credential and server details in a public repository
+
+- **Error:** The Neo4j password was committed in plain text in two manifests and the README. The ingress address and Azure resource identifiers were also tracked.
+- **Root cause:** `NEO4J_AUTH` and the seed Job's `cypher-shell -p` argument held literal values, and local helper files were not ignored.
+- **Fix:** Neo4j and the seed Job now read `NEO4J_PASSWORD` from the `app-secrets` Secret, as the API already did. Addresses became placeholders; `deploy.yml` fills in the ingress host from `SMOKE_BASE_URL`. `.pg-info` and `federated-cred.json` are no longer tracked. The old password remains in the git history and must never be reused.
+- **Files modified:** `k8s/base/neo4j.yaml`, `k8s/base/neo4j-seed-job.yaml`, `k8s/base/ingress.yaml`, `.github/workflows/deploy.yml`, `.gitignore`, documentation.
